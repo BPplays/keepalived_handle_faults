@@ -25,5 +25,5 @@ uom = "0.38"
 zbus_systemd = { version = "0.26200", features = ["systemd1", "zbus-async-tokio", "locale1", "login1", "hostname1", "timesync1", "timedate1", "resolve1"] }
 
 
-common = { git = "https://github.com/BPplays/NetworkManager_dispatchers", rev = "a96a84320fa1868272bcfa0cae9510792a7f151e" }
+common = { git = "https://github.com/BPplays/NetworkManager_dispatchers", rev = "d459ce6f6bb052fc9b6b664c8c42d31d7256e7f6" }
 strum = { version = "0.28.0", features = ["derive"] }
