@@ -1,10 +1,20 @@
-
 use anyhow::Context;
 use clap::Parser;
 use std::{path::Path, str::FromStr};
 use std::path::PathBuf;
 use tracing;
-use tracing::{debug, error, info, warn};
+use strum;
+
+#[allow(unused_imports)]
+use tracing::{
+	trace,
+	debug,
+	info,
+	warn,
+	error,
+};
+
+#[allow(unused_imports)]
 use uom::si::information::{byte, megabyte, gigabyte};
 use humantime;
 use common;
@@ -55,6 +65,14 @@ use std::{
 	io,
 	time::{UNIX_EPOCH},
 };
+
+use rustix::thread::{
+    move_into_link_name_space,
+    LinkNameSpaceType,
+};
+use std::os::fd::AsFd;
+
+
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct RestartHistory {
@@ -372,46 +390,30 @@ impl FormatTime for ConditionalTimer {
 }
 
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, strum::EnumString, strum::Display)]
+#[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 enum KeepalivedType {
 	Group,
 	Instance,
+
+    #[strum(default)]
 	Unknown(String),
 }
-impl FromStr for KeepalivedType {
-	type Err = String;
 
-	fn from_str(s: &str) -> Result<Self, Self::Err> {
-		Ok(match s.to_ascii_lowercase().as_str() {
-			"group" => Self::Group,
-			"instance" => Self::Instance,
-			_ => Self::Unknown(s.to_string()),
-		})
-	}
-}
-
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, strum::EnumString, strum::Display)]
+#[strum(serialize_all = "snake_case", ascii_case_insensitive)]
 enum KeepalivedState {
+	Init,
 	Master,
 	Backup,
 	Fault,
+	Deleted,
 	Stop,
-	Unknown(String),
+
+    #[strum(default)]
+    Unknown(String),
 }
 
-impl FromStr for KeepalivedState {
-	type Err = String;
-
-	fn from_str(s: &str) -> Result<Self, Self::Err> {
-		Ok(match s.to_ascii_lowercase().as_str() {
-			"master" => Self::Master,
-			"backup" => Self::Backup,
-			"fault" => Self::Fault,
-			"stop" => Self::Stop,
-			_ => Self::Unknown(s.to_string()),
-		})
-	}
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum StdoutTimestamps {
@@ -446,6 +448,12 @@ struct Args {
 
 	#[arg(short = 'i', long = "interface")]
 	interface: Option<String>,
+
+	/// Network namespace to use for interface address lookup
+	///
+	/// Accepts a path to a named network namespace, e.g. /run/netns/lan.
+	#[arg(long = "network-namespace", value_name = "PATH")]
+	network_namespace: Option<PathBuf>,
 
 	#[arg(short = 'l', long = "log-file")]
 	log_file: Option<String>,
@@ -511,6 +519,56 @@ pub fn soft_parse_ip_network(
 }
 
 pub async fn get_interface_ips(
+    interface_name: Option<&str>,
+	namespace: Option<&Path>,
+) -> Result<Vec<InterfaceIp>, InterfaceIpsError> {
+    let Some(namespace) = namespace else {
+        return get_interface_ips_in_current_namespace(interface_name).await;
+    };
+
+    let namespace = namespace.to_path_buf();
+    let interface_name = interface_name.map(str::to_owned);
+
+    tokio::task::spawn_blocking(move || {
+        std::thread::Builder::new()
+            .name("interface-ip-netns".to_owned())
+            .spawn(move || {
+                let namespace_file = File::open(&namespace).map_err(|source| {
+                    InterfaceIpsError::NamespaceOpen {
+                        path: namespace.clone(),
+                        source,
+                    }
+                })?;
+
+				move_into_link_name_space(
+					namespace_file.as_fd(),
+					Some(LinkNameSpaceType::Network),
+				)
+					.map_err(|source| InterfaceIpsError::NamespaceEnter {
+						path: namespace,
+						source: source.into(),
+					})?;
+
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(InterfaceIpsError::Runtime)?;
+
+                runtime.block_on(
+                    get_interface_ips_in_current_namespace(
+                        interface_name.as_deref(),
+                    ),
+                )
+            })
+            .map_err(InterfaceIpsError::NamespaceThreadSpawn)?
+            .join()
+            .map_err(|_| InterfaceIpsError::NamespaceThreadPanicked)?
+    })
+    .await
+    .map_err(InterfaceIpsError::Worker)?
+}
+
+pub async fn get_interface_ips_in_current_namespace(
 	interface_name: Option<&str>,
 ) -> Result<Vec<InterfaceIp>, InterfaceIpsError> {
 	let (connection, handle, _) =
@@ -613,6 +671,35 @@ pub enum InterfaceIpsError {
 
 	#[error("invalid IP prefix returned by netlink: {0}")]
 	Prefix(#[from] ipnet::PrefixLenError),
+
+
+	// namespace
+
+	#[error("failed to open network namespace `{path}`: {source}")]
+	NamespaceOpen {
+		path: PathBuf,
+		#[source]
+		source: io::Error,
+	},
+
+	#[error("failed to enter network namespace `{path}`: {source}")]
+	NamespaceEnter {
+		path: PathBuf,
+		#[source]
+		source: io::Error,
+	},
+
+	#[error("failed to spawn network namespace thread: {0}")]
+	NamespaceThreadSpawn(#[source] io::Error),
+
+	#[error("network namespace thread panicked")]
+	NamespaceThreadPanicked,
+
+	#[error("failed to build network namespace Tokio runtime: {0}")]
+	Runtime(#[source] io::Error),
+
+	#[error("network namespace worker failed: {0}")]
+	Worker(#[source] tokio::task::JoinError),
 }
 
 pub fn parse_ip_file(
@@ -855,7 +942,10 @@ async fn run(args: Args) -> Result<(), AppError> {
 
 				debug!("expected IPs from file: {expected_ips:#?}");
 
-				let interface_ips = get_interface_ips(args.interface.as_deref()).await;
+				let interface_ips = get_interface_ips(
+					args.interface.as_deref(),
+					args.network_namespace.as_deref(),
+				).await;
 				debug!("system ips: {:#?}", interface_ips);
 				match (interface_ips, expected_ips.as_ref()) {
 					(Ok(_), Some(expected_ips)) if {

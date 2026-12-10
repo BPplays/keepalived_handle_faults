@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "keepalived_handle_faults"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "ciborium",
@@ -816,6 +816,7 @@ dependencies = [
  "rtnetlink",
  "rustix",
  "serde",
+ "strum",
  "thiserror",
  "tokio",
  "tracing",
