@@ -67,8 +67,8 @@ use std::{
 };
 
 use rustix::thread::{
-    move_into_link_name_space,
-    LinkNameSpaceType,
+	move_into_link_name_space,
+	LinkNameSpaceType,
 };
 use std::os::fd::AsFd;
 
@@ -310,14 +310,14 @@ impl RestartTracker {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RestartTrackerIoErrType {
-    #[error("read")]
-    Read,
-    #[error("write")]
-    Write,
-    #[error("lock")]
-    Lock,
-    #[error("unlock")]
-    Unlock,
+	#[error("read")]
+	Read,
+	#[error("write")]
+	Write,
+	#[error("lock")]
+	Lock,
+	#[error("unlock")]
+	Unlock,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -344,12 +344,12 @@ pub enum RestartTrackerError {
 		source: ciborium::de::Error<io::Error>,
 	},
 
-    #[error("failed to encode restart history `{path}`: {source}")]
-    EncodeHistory {
-        path: PathBuf,
-        #[source]
-        source: ciborium::ser::Error<io::Error>,
-    },
+	#[error("failed to encode restart history `{path}`: {source}")]
+	EncodeHistory {
+		path: PathBuf,
+		#[source]
+		source: ciborium::ser::Error<io::Error>,
+	},
 
 	#[error(transparent)]
 	SystemTime(#[from] std::time::SystemTimeError),
@@ -396,7 +396,7 @@ enum KeepalivedType {
 	Group,
 	Instance,
 
-    #[strum(default)]
+	#[strum(default)]
 	Unknown(String),
 }
 
@@ -410,8 +410,8 @@ enum KeepalivedState {
 	Deleted,
 	Stop,
 
-    #[strum(default)]
-    Unknown(String),
+	#[strum(default)]
+	Unknown(String),
 }
 
 
@@ -519,26 +519,26 @@ pub fn soft_parse_ip_network(
 }
 
 pub async fn get_interface_ips(
-    interface_name: Option<&str>,
+	interface_name: Option<&str>,
 	namespace: Option<&Path>,
 ) -> Result<Vec<InterfaceIp>, InterfaceIpsError> {
-    let Some(namespace) = namespace else {
-        return get_interface_ips_in_current_namespace(interface_name).await;
-    };
+	let Some(namespace) = namespace else {
+		return get_interface_ips_in_current_namespace(interface_name).await;
+	};
 
-    let namespace = namespace.to_path_buf();
-    let interface_name = interface_name.map(str::to_owned);
+	let namespace = namespace.to_path_buf();
+	let interface_name = interface_name.map(str::to_owned);
 
-    tokio::task::spawn_blocking(move || {
-        std::thread::Builder::new()
-            .name("interface-ip-netns".to_owned())
-            .spawn(move || {
-                let namespace_file = File::open(&namespace).map_err(|source| {
-                    InterfaceIpsError::NamespaceOpen {
-                        path: namespace.clone(),
-                        source,
-                    }
-                })?;
+	tokio::task::spawn_blocking(move || {
+		std::thread::Builder::new()
+			.name("interface-ip-netns".to_owned())
+			.spawn(move || {
+				let namespace_file = File::open(&namespace).map_err(|source| {
+					InterfaceIpsError::NamespaceOpen {
+						path: namespace.clone(),
+						source,
+					}
+				})?;
 
 				move_into_link_name_space(
 					namespace_file.as_fd(),
@@ -549,23 +549,23 @@ pub async fn get_interface_ips(
 						source: source.into(),
 					})?;
 
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(InterfaceIpsError::Runtime)?;
+				let runtime = tokio::runtime::Builder::new_current_thread()
+					.enable_all()
+					.build()
+					.map_err(InterfaceIpsError::Runtime)?;
 
-                runtime.block_on(
-                    get_interface_ips_in_current_namespace(
-                        interface_name.as_deref(),
-                    ),
-                )
-            })
-            .map_err(InterfaceIpsError::NamespaceThreadSpawn)?
-            .join()
-            .map_err(|_| InterfaceIpsError::NamespaceThreadPanicked)?
-    })
-    .await
-    .map_err(InterfaceIpsError::Worker)?
+				runtime.block_on(
+					get_interface_ips_in_current_namespace(
+						interface_name.as_deref(),
+					),
+				)
+			})
+			.map_err(InterfaceIpsError::NamespaceThreadSpawn)?
+			.join()
+			.map_err(|_| InterfaceIpsError::NamespaceThreadPanicked)?
+	})
+	.await
+	.map_err(InterfaceIpsError::Worker)?
 }
 
 pub async fn get_interface_ips_in_current_namespace(
